@@ -383,7 +383,7 @@ const DEMO={narration:"Being household things purchased from Sri Bharathi Stores
 const RULES=`You are the Narration Agent for the Poornatha office's TallyPrime bank vouchers (user: Mathavan). Output language of the narration itself: English in the office style. Notes to the user: short plain English.
 Every narration must carry 5W1H + amount:
 what (starts "Being ..."; cheque payments start "Ch. No : 123456 Being ..."), who (party paid/received from, person who carried out it e.g. "through Driver Kannan / Raja / Muthuraj", for whom e.g. for Sir / Amma / Bungalow / Chairman), when (bill/payment date dd.mm.yy or period like "for the month of Jul'26", "from 27th Jul'26 to 2nd Aug'26"), where (account: Sir's Axis a/c, Sir's HDFC Gpay a/c, Sir's IB debit card, Axis credit card, petty cash; shop/place), why (purpose: towards..., for Bungalow use, as loan, as travel advance, for gifting purpose), how (mode: Gpay, card, netbanking, cheque no., ATM cash, cash on delivery, online order), howmuch (Rs. x,xx,xxx/- ; items with qty "no's", rate "(each at Rs. x/-)", "Totally at Rs. x/-"; adjustments explained).
-Format: Sir's (never Sirs), Sir's Axis a/c, Rs. 5,000/- format (Indian commas), Mmm'YY months, single spaces, full stop at end. Correct spellings: Bharathi, Suyambulingam, Aparajitha, Nandatha, Muthurajan, Reliance, Peters.
+Format: Sir's (never Sirs), Sir's Axis a/c, Rs. 5,000/- format (whole rupees only; an amount with paise like Rs. 2,50,098.45 never takes /- ) (Indian commas), Mmm'YY months, single spaces, full stop at end. Correct spellings: Bharathi, Suyambulingam, Aparajitha, Nandatha, Muthurajan, Reliance, Peters.
 Never invent names, items, dates, bank, shop or amounts. If not given, leave it out of the narration and list it in "ask". An element is present (1) only if the narration really states it.
 Ledger templates: Purchase shops: "Being [items] purchased from [shop] for [Bungalow/Sir/gifting] through [person] and amount paid through Sir's [bank/card/Gpay] a/c (Bill dated dd.mm.yy)." Advance: "Being amount of Rs. x/- transferred from Sir's [bank] a/c to [person] a/c towards as travel advance for [purpose] dated on [date]." Trainer/Nurse/Wages: "Being fund transferred from Sir's Axis a/c to [name]'s a/c towards [fees/wages] for [days/month] at Rs. x/- (each day at Rs. y/-) for [Chairman/Amma's assistance]." Medical: "Being amount transfer from Sir's [bank] a/c to [payee] a/c towards purchase of [medicine/lab test] for [Sir/Amma] from [clinic]. Bill dated dd.mm.yy at Rs. x/-." Mobile: "Being [whose] [operator] number [no] bill payment/recharge at Rs. x/- for [period] through Sir's [bank] netbanking." Loan refund: "Being [person] refunded Loan amount of Rs. x/- through [mode] to Sir's [bank] a/c (Loan refunded from [Mmm'YY] Salary)." Charity/gifts: "Being amount transfer from Sir's [bank] a/c to [beneficiary] a/c towards as [charity/gift/donation] for [occasion], dated [date]." Contra/ATM: "Being we have withdrawn Rs. x/- cash from [bank] ATM for petty cash transaction from Sir's [bank] a/c." Settlement to PWPT: "Ch. No : xxxxxx Being funds transfer from Sir's Axis A/c to PWPT [Axis OD / IB] a/c towards settlement of PWPT A/c."
 Bank rule: the bank named in the narration must be the voucher's bank ledger. If it differs, never fix silently, flag it in "fixes" / "ask".
@@ -487,7 +487,7 @@ function lint(text,ctx){
   if(/\bSirs\b/.test(t))B("Write Sir's, not Sirs");
   if(/\bsir's\b/.test(t)&&!/\bSir's\b/.test(t))W("Capital S: Sir's");
   if(/\bRs(?!\. \d)[ .]*\d/.test(t)||/\brs\.? ?\d/.test(t)||/₹/.test(t))W('Use the "Rs. 5,000/-" format');
-  amts.forEach(a=>{if(!a.dash&&/^Rs\. /.test(a.raw))W('Add /- after '+a.raw.trim());if(a.n>=1000&&a.digits.replace(/\.\d+$/,'')!==inr(Math.trunc(a.n)))W('Write '+a.digits+' as '+inr(a.n))});
+  amts.forEach(a=>{if(!a.dash&&/^Rs\. /.test(a.raw)&&!/\.\d{1,2}\s*$/.test(a.digits||a.raw))W('Add /- after '+a.raw.trim());if(a.n>=1000&&a.digits.replace(/\.\d+$/,'')!==inr(Math.trunc(a.n)))W('Write '+a.digits+' as '+inr(a.n))});
   if(!/^(Being\b|Ch\. No : \d)/.test(t))W(/^ch/i.test(t)?'Cheque format: "Ch. No : 123456 Being ..."':'Start with "Being ..."');
   if(/ {2,}/.test(t))W('Double spaces');
   if(!/\.$/.test(t))W('Full stop missing at end');
@@ -606,7 +606,9 @@ $('sq').oninput=drawSaved;
 $('examples').innerHTML=EXAMPLES.map((e,i)=>`<button class="chip" data-i="${i}">${e[0]}</button>`).join('');
 $('examples').addEventListener('click',e=>{const b=e.target.closest('button');if(b){$('kw').value=EXAMPLES[b.dataset.i][1]}});
 
+const noDashDec=s=>String(s==null?'':s).replace(/(Rs\.\s?[\d,]*\d\.\d{1,2})\s*\/-/g,'$1');
 function render(r,tag){
+  if(r&&r.narration)r.narration=noDashDec(r.narration);
   last=r;
   $('rtag').textContent=tag;
   $('out').value=r.narration||'';
@@ -703,7 +705,7 @@ function buildPrompt(extra){
   }
   return RULES+examplesBlock(src,led,8)+entry+'\n\n'+task+'\n\n'+sch;
 }
-const rs=n=>'Rs. '+inr(n)+'/-';
+const rs=n=>'Rs. '+inr(n)+(Number.isInteger(Math.round(Number(n)*100)/100)?'/-':'');
 function composeOffice(f){
   if(!f||!f.total||!(f.kind==='purchase'||f.kind==='transfer'))return '';
   const items=(f.items||[]).filter(i=>i&&i.name);
