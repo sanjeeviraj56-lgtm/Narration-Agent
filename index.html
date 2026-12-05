@@ -606,7 +606,7 @@ $('sq').oninput=drawSaved;
 $('examples').innerHTML=EXAMPLES.map((e,i)=>`<button class="chip" data-i="${i}">${e[0]}</button>`).join('');
 $('examples').addEventListener('click',e=>{const b=e.target.closest('button');if(b){$('kw').value=EXAMPLES[b.dataset.i][1]}});
 
-const noDashDec=s=>String(s==null?'':s).replace(/(Rs\.\s?[\d,]*\d\.\d{1,2})\s*\/-/g,'$1');
+const noDashDec=s=>String(s==null?'':s).replace(/(Rs\.\s?[\d,]*\d)\.0{1,2}(?!\d)(\s*\/-)?/g,'$1/-').replace(/(Rs\.\s?[\d,]*\d\.\d{1,2})\s*\/-/g,'$1');
 function render(r,tag){
   if(r&&r.narration)r.narration=noDashDec(r.narration);
   last=r;
@@ -836,7 +836,7 @@ function setFiles(arr){try{const dt=new DataTransfer();arr.forEach(f=>dt.items.a
 function finishEntry(){
   const fl=mode==='write'?WF:CF;
   lastIn={mode,kw:$('kw').value,old:$('old').value,files:[...$('bf').files],f:fl.map(id=>[id,$(id).value,$(id).dataset.auto||''])};
-  if(false){$('kw').value='';try{$('bf').value=''}catch(e){}$('bfn').textContent=''}
+  if(mode==='write'){try{$('bf').value=''}catch(e){}$('bfn').textContent=''}
   else if(false)$('old').value='';
   newPending=true;
 }
