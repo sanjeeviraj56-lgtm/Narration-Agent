@@ -133,6 +133,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline-color:var(-
     <button role="tab" id="tab-req" aria-selected="false">Requests</button>
     <button role="tab" id="tab-lib" aria-selected="false">Best narrations</button>
     <button role="tab" id="tab-check" aria-selected="false">Check</button>
+    <button role="tab" id="tab-ent" aria-selected="false">Entry check</button>
     <button role="tab" id="tab-email" aria-selected="false">Email</button>
     <button role="tab" id="tab-xml" aria-selected="false">Tally XML</button>
     <button role="tab" id="tab-saved" aria-selected="false">Saved <span id="savedN" class="num"></span></button>
@@ -327,6 +328,29 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline-color:var(-
   <p class="hint" id="smore"></p>
 </section>
 
+<section class="panel" id="entPanel" hidden aria-label="Check entries posted in Tally">
+  <div>
+    <strong>Entry check</strong>
+    <p class="hint" style="margin-top:2px">Checks the entries already posted in Tally (from the TallyDesk snapshot loaded at the top): narration format, amount in narration vs voucher, bank name, spelling, debit = credit, duplicates. Nothing in Tally is changed.</p>
+  </div>
+  <div class="row">
+    <div><label for="entCo">Company</label><select id="entCo"><option value="">All companies</option></select></div>
+    <div><label for="entTy">Voucher type</label><select id="entTy"><option value="">All types</option></select></div>
+  </div>
+  <div class="row">
+    <div><label for="entFrom">From date</label><input id="entFrom" type="date"></div>
+    <div><label for="entTo">To date</label><input id="entTo" type="date"></div>
+  </div>
+  <div class="btns">
+    <button class="primary" id="entGo">Check entries</button>
+    <button class="ghost" id="entAi" disabled>Also check ledgers with AI</button>
+    <button class="ghost" id="entCsv" disabled>Download CSV</button>
+    <label class="learn" style="text-transform:none;letter-spacing:0;font-weight:500;margin:0"><input type="checkbox" id="entAll"> Show correct entries too</label>
+  </div>
+  <p class="err" id="entErr" hidden></p>
+  <p class="hint" id="entStat"></p>
+  <div class="saved" id="entList"></div>
+</section>
 <section class="panel" id="reqPanel" hidden aria-label="Payment requests">
   <div>
     <strong>Payment requests: full analysis, payment steps and Tally entry</strong>
@@ -656,16 +680,17 @@ $('bf').addEventListener('change',()=>{$('bfn').textContent=$('bf').files.length
 $('out').addEventListener('input',()=>{relint();$('copy').hidden=!$('out').value.trim();$('save').hidden=!$('out').value.trim()||!db;$('save').textContent='Save as approved';$('save').disabled=false});
 ['amt','wbank','ledger','vt','bank','amt2','ledger2'].forEach(id=>$(id).addEventListener('input',relint));
 
-const TABS=['write','stmt','exp','req','lib','check','email','xml','saved'];
+const TABS=['write','stmt','exp','req','lib','check','ent','email','xml','saved'];
 const PANES={write:'writeForm',exp:'expForm',check:'checkForm',email:'emailForm'};
 function setMode(m){
   mode=m;
   TABS.forEach(k=>$('tab-'+k).setAttribute('aria-selected',m===k));
   $('libPanel').hidden=m!=='lib';
-  $('grid').hidden=m==='xml'||m==='saved'||m==='stmt'||m==='req'||m==='lib';$('reqPanel').hidden=m!=='req';$('batch').hidden=m!=='xml';$('savedPanel').hidden=m!=='saved';$('stmtPanel').hidden=m!=='stmt';
+  $('grid').hidden=m==='xml'||m==='saved'||m==='stmt'||m==='req'||m==='lib'||m==='ent';$('reqPanel').hidden=m!=='req';$('entPanel').hidden=m!=='ent';$('batch').hidden=m!=='xml';$('savedPanel').hidden=m!=='saved';$('stmtPanel').hidden=m!=='stmt';
   Object.entries(PANES).forEach(([k,id])=>$(id).hidden=m!==k);
   $('go').textContent=m==='write'?'Build narration':m==='exp'?'Write expense narration':m==='check'?'Check':'Fetch payment mails';
   if(m==='saved')drawSaved();
+  if(m==='ent'&&typeof entSetup==='function')entSetup();
   if(m==='lib'&&window.BRAIN&&BRAIN.libDraw)BRAIN.libDraw();
   if(m==='write'||m==='check'||m==='exp')relint();
 }
@@ -1772,6 +1797,93 @@ let sT=null;
 function sSaveLocal(){try{localStorage.setItem('na_stmt',JSON.stringify(S))}catch(e){}}
 function sSaveLocalSoon(){clearTimeout(sT);sT=setTimeout(sSaveLocal,800)}
 try{const s=JSON.parse(localStorage.getItem('na_stmt')||'null');if(s&&Array.isArray(s.rows)&&s.rows.length){S=s;S.rows.forEach(r=>{if(!r.sig)r.sig=sig(r.particulars)});sReconcile()}}catch(e){}
+/* ---------- Entry check: audit the vouchers already posted in Tally (from the loaded TallyDesk snapshot) ---------- */
+let ENT=[];
+const entIso=d=>{const s=String(d==null?'':d);if(/^\d{8}$/.test(s))return s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8);const t=Date.parse(s);return isFinite(t)?new Date(t).toISOString().slice(0,10):s};
+function entErr(t){$('entErr').textContent=t||'';$('entErr').hidden=!t}
+function entSetup(){
+  const j=window.BRAIN&&BRAIN.j;
+  if(!j){$('entStat').textContent='Load the TallyDesk snapshot (.tdsnap) at the top of the page first. The entries are read from it.';return false}
+  if($('entCo').options.length<2){(j.companies||[]).forEach((c,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=c.company;$('entCo').appendChild(o)})}
+  if($('entTy').options.length<2){const ts=new Set();(j.companies||[]).forEach(c=>(c.vch||[]).forEach(v=>ts.add(v[1])));[...ts].filter(Boolean).sort().forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;$('entTy').appendChild(o)})}
+  if(!$('entTo').value){let mx='';(j.companies||[]).forEach(c=>(c.vch||[]).forEach(v=>{const d=entIso(v[0]);if(d>mx)mx=d}));if(mx){$('entTo').value=mx;const f=new Date(Date.parse(mx)-6*864e5);$('entFrom').value=f.toISOString().slice(0,10)}}
+  return true;
+}
+function entCheck(){
+  entErr('');const j=window.BRAIN&&BRAIN.j;if(!entSetup())return;
+  const co=$('entCo').value,ty=$('entTy').value,from=$('entFrom').value||'0000',to=$('entTo').value||'9999';
+  ENT=[];const seen=new Map();
+  (j.companies||[]).forEach((c,ci)=>{
+    if(co!==''&&String(ci)!==co)return;
+    const led=new Set((c.ledgers||[]).map(x=>x[0]));
+    (c.vch||[]).forEach(v=>{
+      const date=entIso(v[0]);if(date<from||date>to)return;if(ty&&v[1]!==ty)return;
+      const ents=v[4]||[];const narr=String(v[3]||'').trim();
+      const dr=ents.filter(e=>e[2]==1).map(e=>({n:e[0],a:Math.abs(Number(e[1])||0)})),cr=ents.filter(e=>e[2]!=1).map(e=>({n:e[0],a:Math.abs(Number(e[1])||0)}));
+      const sd=dr.reduce((s,x)=>s+x.a,0),sc=cr.reduce((s,x)=>s+x.a,0);
+      const bankE=ents.find(e=>isBankLedger(e[0]));
+      const amount=bankE?Math.abs(Number(bankE[1])||0):Math.max(sd,sc);
+      const other=ents.find(e=>e!==bankE);
+      const x={co:c.company,ci,date,type:v[1]||'',no:v[2]||'',narr,dr,cr,amount,bank:bankE?bankE[0]:'',ledger:other?other[0]:'',issues:[],ai:''};
+      if(!narr)x.issues.push({sev:'bad',msg:'No narration'});
+      else lint(narr,{bank:x.bank,amount,ledger:x.ledger,type:x.type}).forEach(i=>x.issues.push(i));
+      if(ents.length&&Math.abs(sd-sc)>0.5)x.issues.push({sev:'bad',msg:'Debit Rs. '+inr(sd)+' and credit Rs. '+inr(sc)+' do not match'});
+      ents.forEach(e=>{if(led.size&&!led.has(e[0]))x.issues.push({sev:'warn',msg:'Ledger not in the ledger list: '+e[0]})});
+      const dk=[ci,date,amount.toFixed(2),x.ledger,x.bank].join('|');const prev=seen.get(dk);
+      if(prev){const m='Possible duplicate of voucher '+(prev.no||'(no. blank)')+' dated '+prev.date;x.issues.push({sev:'warn',msg:m});if(!prev.issues.some(i=>/^Possible duplicate/.test(i.msg)))prev.issues.push({sev:'warn',msg:'Possible duplicate of voucher '+(x.no||'(no. blank)')+' dated '+x.date})}else seen.set(dk,x);
+      ENT.push(x);
+    });
+  });
+  entDraw();
+}
+function entDraw(){
+  const box=$('entList');box.innerHTML='';
+  const bad=ENT.filter(x=>x.issues.some(i=>i.sev==='bad')||x.ai).length,warn=ENT.filter(x=>!x.issues.some(i=>i.sev==='bad')&&!x.ai&&x.issues.length).length,ok=ENT.length-bad-warn;
+  $('entStat').textContent=ENT.length?ENT.length+' entries checked: '+ok+' correct, '+warn+' with small format points, '+bad+' with real problems.':'No entries found for this company, type and date range.';
+  $('entAi').disabled=!ENT.length;$('entCsv').disabled=!ENT.length;
+  const show=ENT.filter(x=>$('entAll').checked||x.issues.length||x.ai).sort((a,b)=>(b.issues.filter(i=>i.sev==='bad').length+(b.ai?1:0))-(a.issues.filter(i=>i.sev==='bad').length+(a.ai?1:0))||(b.date>a.date?1:-1));
+  show.slice(0,150).forEach(x=>{
+    const d=document.createElement('div');d.className='sv';
+    const h=document.createElement('strong');h.textContent=x.date+' · '+x.type+(x.no?' #'+x.no:'')+' · Rs. '+inr(x.amount);
+    const m=document.createElement('div');m.className='hint';m.textContent=x.co+' · Dr: '+x.dr.map(e=>e.n).join(', ')+' · Cr: '+x.cr.map(e=>e.n).join(', ');
+    const p=document.createElement('p');p.textContent=x.narr||'(no narration)';
+    const ch=document.createElement('div');ch.className='issues';
+    const all=x.issues.slice().sort((a,b)=>(a.sev==='bad'?0:1)-(b.sev==='bad'?0:1));if(x.ai)all.unshift({sev:'bad',msg:'AI: '+x.ai});
+    if(!all.length){const s=document.createElement('span');s.className='iss ok';s.textContent='Correct';ch.appendChild(s)}
+    all.forEach(i=>{const s=document.createElement('span');s.className='iss '+i.sev;s.textContent=i.msg;ch.appendChild(s)});
+    const b=document.createElement('div');b.className='btns';
+    const fx=document.createElement('button');fx.className='ghost sm';fx.textContent='Correct this narration';
+    fx.onclick=()=>{setMode('check');$('old').value=x.narr;$('bank').value=x.bank;$('ledger2').value=x.ledger;$('amt2').value=x.amount?inr(x.amount):'';relint();window.scrollTo(0,0)};
+    const cp=document.createElement('button');cp.className='ghost sm';cp.textContent='Copy narration';cp.onclick=async()=>{try{await navigator.clipboard.writeText(x.narr);cp.textContent='Copied'}catch(e){cp.textContent='Copy failed'}setTimeout(()=>cp.textContent='Copy narration',1500)};
+    b.append(fx,cp);d.append(h,m,p,ch,b);box.appendChild(d);
+  });
+  if(show.length>150){const n=document.createElement('p');n.className='hint';n.textContent='Showing the first 150 of '+show.length+'. Narrow the dates or download the CSV.';box.appendChild(n)}
+}
+$('entGo').onclick=entCheck;$('entAll').onchange=entDraw;
+$('entAi').onclick=async()=>{
+  entErr('');const list=ENT.filter(x=>x.narr).slice(0,90);if(!list.length)return;
+  $('entAi').disabled=true;
+  try{
+    const sample=await claude.use('sample');if(!sample){entErr('Claude is not available in this view.');return}
+    for(let k=0;k<list.length;k+=15){
+      $('entStat').textContent='AI checking ledgers '+(k+1)+' to '+Math.min(k+15,list.length)+' of '+list.length+'...';
+      const chunk=list.slice(k,k+15);
+      const data=chunk.map((x,i)=>({i,company:x.co,type:x.type,amount:x.amount,debit:x.dr.map(e=>e.n),credit:x.cr.map(e=>e.n),narration:x.narr.slice(0,500)}));
+      let res;try{res=await sample.json('You check Tally vouchers of an Indian office (companies: Sir individual, Nandatha, Selvam Sir custodian). For each voucher decide ONLY whether the ledgers used fit what the narration says (for example a narration about wages booked to a charity ledger is wrong), whether the person or shop named in the narration matches the ledger names, and whether the narration contradicts itself or the amount. Do NOT comment on wording, format, spelling or missing details. Be strict: flag only real mismatches. Return ONLY a JSON array [{"i":number,"ok":boolean,"issue":string (one short English sentence, "" when ok)}]. Vouchers:\n'+JSON.stringify(data),{modelTier:'default'})}catch(e){if(e&&e.code==='rate_limited')break;continue}
+      (Array.isArray(res)?res:[]).forEach(o=>{const x=chunk[o&&o.i];if(x&&o.ok===false&&o.issue)x.ai=String(o.issue).slice(0,200)});
+      entDraw();
+    }
+    $('entStat').textContent=$('entStat').textContent+' AI ledger check done'+(ENT.filter(x=>x.narr).length>90?' for the first 90 entries.':'.');
+  }catch(e){entErr('AI check stopped: '+((e&&e.message)||e&&e.code||''))}
+  finally{$('entAi').disabled=false}
+};
+$('entCsv').onclick=async()=>{
+  const rows=[['Company','Date','Type','Voucher no.','Amount','Debit','Credit','Narration','Problems']];
+  ENT.forEach(x=>rows.push([x.co,x.date,x.type,x.no,x.amount,x.dr.map(e=>e.n).join(' / '),x.cr.map(e=>e.n).join(' / '),x.narr,x.issues.map(i=>i.msg).concat(x.ai?['AI: '+x.ai]:[]).join(' | ')]));
+  const d=await claude.use('downloads');if(!d){entErr('Download is not available in this view.');return}
+  try{await d.save({filename:'entry_check.csv',data:new Blob(['﻿'+rows.map(r=>r.map(csvCell).join(',')).join('\n')],{type:'text/csv'})})}catch(e){}
+};
+window.addEventListener('brain',()=>{$('entCo').length=1;$('entTy').length=1;$('entTo').value='';if(mode==='ent')entSetup()});
 sDraw();
 setMode('write');
 </script>
