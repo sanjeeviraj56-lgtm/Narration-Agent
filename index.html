@@ -368,6 +368,7 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline-color:var(-
     <div><label for="rmb">Mailbox</label><select id="rmb"><option value="jeeva@poornatha.com" selected>jeeva@poornatha.com</option><option value="">My own mailbox</option></select></div>
     <div><label for="rd">Period</label><select id="rd"><option value="yesterday">Since yesterday</option><option value="last week" selected>Last 7 days</option><option value="last month">Last month</option></select></div>
   </div>
+  <div class="btns"><label class="learn" style="text-transform:none;letter-spacing:0;font-weight:600;margin:0;color:var(--ink)"><input type="checkbox" id="rauto"> Auto: pick up new mails and write the narrations by itself (checks every 15 minutes while this page is open)</label></div>
   <div class="btns"><button class="ghost" id="rfetch">Fetch payment request mails</button><span class="hint">Searches payment, reimbursement, advance, approval, invoice and recharge mails, then keeps only the real payment requests.</span></div>
   <div class="row">
     <div><label for="rpaste">Or paste requests (blank line between requests)</label><textarea id="rpaste" style="min-height:90px" placeholder="Vijay paid Rs. 3097 newborn gift from his pocket, reimburse to his account, Chairman Sir approved orally&#10;&#10;Karthick electrician Jio fibre wiring 2400 - Ramesh"></textarea></div>
@@ -2287,7 +2288,9 @@ $('rfetch').onclick=async()=>{
       let res;try{res=await mcp.callTool('Microsoft 365','outlook_email_search',inp)}catch(e){if(e&&(e.code==='server_not_connected'||e.code==='needs_reauth'||e.code==='not_in_manifest'||e.code==='consent_required'))throw e;continue}
       parseMails(res).forEach(m=>{if(m.receivedDateTime&&Date.parse(m.receivedDateTime)<cut)return;const k=normSubj(m.subject);const o=seen.get(k);if(!o||Date.parse(m.receivedDateTime||0)>Date.parse(o.receivedDateTime||0))seen.set(k,m)});
     }
-    const list=[...seen.values()].filter(m=>!R.some(r=>r.key===m.id)).sort((a,b)=>(b.receivedDateTime||'').localeCompare(a.receivedDateTime||'')).slice(0,40);
+    const autoOn=$('rauto')&&$('rauto').checked;
+    const list=[...seen.values()].filter(m=>!R.some(r=>r.key===m.id)&&!(autoOn&&autoSeen.has(m.id))).sort((a,b)=>(b.receivedDateTime||'').localeCompare(a.receivedDateTime||'')).slice(0,40);
+    if(autoOn){list.forEach(m=>autoSeen.add(m.id));autoSave()}
     if(!list.length){rerr('No new mails found for this period.');return}
     $('rstat').textContent=list.length+' mail threads found. Picking the real payment requests...';
     const sample=await claude.use('sample');
@@ -2302,7 +2305,7 @@ $('rfetch').onclick=async()=>{
     list.forEach((m,i)=>{if(!keep[i])return;addReq({key:m.id,uri:m.uri||('mail:///messages/'+encodeURIComponent(m.id)+(mb?'?owner='+encodeURIComponent(mb):'')),owner:mb,title:m.subject||'(no subject)',from:m.sender||'',date:(m.receivedDateTime||'').slice(0,10),kind:(kinds[i]||{}).kind||'',text:'Subject: '+(m.subject||'')+'\nFrom: '+(m.sender||'')+'\nDate: '+(m.receivedDateTime||'').slice(0,10)+'\n'+(m.summary||'')});n++});
     $('rstat').textContent=n+' payment request'+(n===1?'':'s')+' added ('+(list.length-n)+' other mails skipped). Press "Analyse requests fully".';
     rDraw();
-  }catch(e){const c=e&&e.code;rerr(c==='server_not_connected'?'Click "Connect Outlook" at the top and sign in.':c==='needs_reauth'?'Click "Connect Outlook" at the top and sign in.':c==='not_in_manifest'||c==='consent_required'?'Email access was not allowed. Click again and choose Allow.':'Could not fetch mails: '+((e&&e.message)||''))}
+  }catch(e){const c=e&&e.code;rerr(c==='server_not_connected'||c==='needs_reauth'?(window.NA_WEB?'Click "Connect Outlook" at the top and sign in.':c==='needs_reauth'?'Sign in to Microsoft 365 again (Settings > Connectors).':'Add the Microsoft 365 connector (Settings > Connectors).'):c==='not_in_manifest'||c==='consent_required'?'Email access was not allowed. Click again and choose Allow.':'Could not fetch mails: '+((e&&e.message)||''))}
   finally{rbusy=false;$('rfetch').disabled=false}
 };
 function parseCsv(t){
@@ -2457,6 +2460,28 @@ async function analyseAll(list,fixed){
     $('rstat').textContent=rAbort.signal.aborted?'Stopped. Finished requests are kept.':'Done.';
   }finally{$('rstop').hidden=true;$('rgo').disabled=false;rAbort=null;rDraw()}
 }
+/* ---------- Auto mode: fetch new mails, read them fully and write the narrations without clicks ---------- */
+let autoSeen=new Set(),autoT=null,autoRun=false;
+try{autoSeen=new Set(JSON.parse(localStorage.getItem('na_auto_seen')||'[]'))}catch(e){}
+function autoSave(){try{localStorage.setItem('na_auto_seen',JSON.stringify([...autoSeen].slice(-600)))}catch(e){}}
+async function autoCycle(){
+  if(autoRun||rbusy||rAbort)return;autoRun=true;
+  try{
+    await $('rfetch').onclick();
+    const todo=R.filter(r=>!r.done&&!r.err);
+    if(todo.length)await analyseAll(todo);
+    R.forEach(r=>{if(r.key)autoSeen.add(r.key)});autoSave();
+    const n=R.filter(r=>r.done&&r.narr).length;
+    $('rstat').textContent='Auto: checked at '+new Date().toLocaleTimeString()+'. '+n+' narration'+(n===1?'':'s')+' ready below. Next check in 15 minutes.';
+  }catch(e){}finally{autoRun=false}
+}
+function autoSet(on){
+  try{localStorage.setItem('na_auto',on?'1':'')}catch(e){}
+  clearInterval(autoT);autoT=null;
+  if(on){autoT=setInterval(autoCycle,15*60*1000);autoCycle()}
+}
+$('rauto').onchange=()=>autoSet($('rauto').checked);
+try{if(localStorage.getItem('na_auto')==='1'){$('rauto').checked=true;$('tab-req').addEventListener('click',()=>{if(!autoT)autoSet(true)},{once:true})}}catch(e){}
 $('rgo').onclick=()=>{const todo=R.filter(r=>!r.done);if(!todo.length){$('rstat').textContent='Every request is already analysed.';return}analyseAll(todo)};
 $('rstop').onclick=()=>rAbort&&rAbort.abort();
 
