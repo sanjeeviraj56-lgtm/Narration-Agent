@@ -578,7 +578,7 @@ function lint(text,ctx){
   amts.forEach(a=>{if(!a.dash&&/^Rs\. /.test(a.raw)&&!/\.\d{1,2}\s*$/.test(a.digits||a.raw))W('Add /- after '+a.raw.trim());if(a.n>=1000&&a.digits.replace(/\.\d+$/,'')!==inr(Math.trunc(a.n)))W('Write '+a.digits+' as '+inr(a.n))});
   if(!/^(Being\b|Ch\. No : \d)/.test(t))W(/^ch/i.test(t)?'Cheque format: "Ch. No : 123456 Being ..."':'Start with "Being ..."');
   if(/ {2,}/.test(t))W('Double spaces');
-  if(!/\.$/.test(t))W('Full stop missing at end');
+  if(!/\.\)?$/.test(t))W('Full stop missing at end');
   SPELL.forEach(([rx,ok])=>{const mm=t.match(rx);if(mm)B('Spelling: '+mm[0]+' → '+ok)});
   auditAmounts(t).issues.forEach(i=>B(i.msg));
   if(/\[[^\]]+\]/.test(t))B('Fill in the [bracket] part before posting');
@@ -643,6 +643,14 @@ function drawDiff(){
   $('diffOld').hidden=!del;
   $('diffHint').textContent=add||del?add+' word(s) new or corrected (green)'+(del?', '+del+' word(s) removed from your text (red, struck through, in the second box = your original text)':'')+'.':'No word was changed.';
   w.hidden=false;
+}
+/* words of the user's own text that the agent left out (a run of 6 or more words that is missing from the narration) */
+function leftOut(src,cur){
+  const ops=wordDiff(src,cur);if(!ops)return '';
+  const runs=[];let run=[];
+  const flush=()=>{if(run.length){const n=run.filter(o=>/[A-Za-z0-9]/.test(o.t.w)).length;if(n>=6)runs.push(run.map((o,i)=>(i?o.t.sp:'')+o.t.w).join('').trim());run=[]}};
+  ops.forEach(o=>{if(o.k==='d')run.push(o);else flush()});flush();
+  return runs.join(' ... ');
 }
 function relint(){drawIssues($('lint'),lint($('out').value,ctxNow()));drawAmount();try{drawDiff()}catch(e){}}
 
@@ -810,7 +818,7 @@ function buildPrompt(extra){
     src=$('kw').value;led=uv('ledger');
     const asNarr=looksNarr(src);
     task=`MODE: ${asNarr?'REWRITE (the keywords are already a narration)':'WRITE'}.\nKeywords: ${src}\nLedger: ${led||'not given'}\nVoucher type: ${uv('vt')||'not given'}\nBank ledger: ${uv('wbank')||'not given'}\nAmount: ${uv('amt')||'not given'}\nTally company chosen by the user: ${uv('wco')||'not given (decide it)'}`;
-    if(asNarr)task+='\nREWRITE RULES: keep EVERY fact and the ORDER of the facts exactly as in the text; do not move words or sentences around and do not drop anything. Only (1) fix spelling, names and grammar, (2) remove repeated words, (3) put it in the office format (Being ..., full stop at the end, Sir\'s, Rs. x/- only for whole rupees). A rate or amount with paise keeps at most 2 decimals (Rs. 91.02, never 91.020). A foreign-currency amount is written like "USD 488.47 at Rs. 91.02 per USD".';
+    if(asNarr)task+='\nREWRITE RULES: keep EVERY fact and the ORDER of the facts exactly as in the text; do not move words or sentences around and do not drop anything. A bracketed note, a correction or an instruction to the accounts team inside the text (for example "wrongly transferred ... need to be transferred ...") is a FACT: keep it, cleaned, as the last sentence (in brackets if the user wrote it in brackets). Only (1) fix spelling, names and grammar, (2) remove repeated words, (3) put it in the office format (Being ..., full stop at the end, Sir\'s, Rs. x/- only for whole rupees). A rate or amount with paise keeps at most 2 decimals (Rs. 91.02, never 91.020). A foreign-currency amount is written like "USD 488.47 at Rs. 91.02 per USD".';
     if(asNarr)task+=`\nALSO RETURN "facts" in the JSON, copied only from the text: {"kind":"purchase"|"transfer"|"other","vendor":string,"place":string,"items":[{"name":string,"qty":number|null,"unit":string,"rate":number|null,"amount":number|null}],"total":number|null,"purpose":string,"person":string (who bought or carried it, e.g. Raja),"for_whom":string,"date":string,"how":string (how it was paid, e.g. through Sir's Axis a/c),"payer":string (paying a/c e.g. Nandatha A/c),"payee":string (receiving a/c)}. kind purchase = goods bought and paid; transfer = money sent from one a/c to another.\nREWRITE RULES: The keywords above are a narration typed by the junior. Read it fully, keep EVERY fact and figure exactly (names, items, quantities, rates, amounts, dates, banks, modes), and rewrite it in the office format and the correct order: (1) Being + amount + paying a/c from the correct company and bank to the payee a/c, (2) towards the purpose / for whom / where, (3) every item in order with qty, unit, amount and "(each at Rs. x/-)", (4) date or period, (5) how it was paid, (6) "Totally at Rs. x/-" last for 2 or more items. Remove repeated words, fix grammar, spelling, spacing, "Sir's" and Rs. x/- format, keep one paragraph. Never add a fact that is not in the text; put anything missing in "ask". In "fixes" list in short what you changed (order, wording, spelling). Do not change any figure; if the figures do not tie, keep them and say so in "ask".`;
   }else{
     src=$('old').value;led=$('ledger2').value;
@@ -935,6 +943,16 @@ async function run(extra){
     if(mode==='check'&&!extra){
       const pre=lint(src,ctxNow()).map(i=>i.msg);
       r.fixes=[...pre,...(r.fixes||[]).filter(f=>!pre.includes(f))];
+    }
+    if((mode==='write'&&looksNarr(src))||mode==='check'){
+      try{
+        const lo=leftOut(src,r.narration||'');
+        if(lo){
+          const x=await sample.json('A NARRATION was made from the USER TEXT, but it left out part of the USER TEXT. Add the left-out part back, cleaned (fix spelling, Sir\'s, a/c and grammar; no new facts), as the LAST sentence of the narration, in brackets if the user wrote it in brackets. Change nothing else in the narration. If the left-out part is already said in the narration in other words, return the narration unchanged.\nUSER TEXT: '+src+'\nNARRATION: '+(r.narration||'')+'\nLEFT OUT: '+lo+'\nReturn ONLY JSON: {"narration": string}',{modelTier:'default',cache:false});
+          if(x&&x.narration&&leftOut(src,x.narration).length<lo.length){r.narration=x.narration;r.fixes=[...(r.fixes||[]),'Added back the part of your text that was left out: '+lo.slice(0,160)]}
+          else r.fixes=[...(r.fixes||[]),'Check this: part of your text may be missing from the narration: '+lo.slice(0,160)];
+        }
+      }catch(e){}
     }
     render(r,mode==='write'?(looksNarr(src)?'Rewritten in office format':'Narration'):'Checked narration');
     finishEntry();
