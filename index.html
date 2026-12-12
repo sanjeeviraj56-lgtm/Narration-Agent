@@ -541,6 +541,22 @@ const bankName=k=>(BANKS.find(b=>b[0]===k)||[,,k])[2];
 const num=v=>{const n=parseFloat(String(v||'').replace(/[^\d.]/g,''));return isFinite(n)?n:null};
 const inr=n=>Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 /* ---------- Amount audit: items must add up to the total, quantity x rate must equal the amount ---------- */
+const WKD={mon:1,tue:2,wed:3,thu:4,fri:5,sat:6,sun:0},MONS={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+/* "7 days from 30th Nov'26 to 06th Dec'26 (Monday to Saturday)": the days actually worked are the weekdays inside the span (6 here), not the 7 calendar days */
+function workDays(seg){
+  const m=/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\s*(?:to|-|\u2013|till|through)\s*(mon|tue|wed|thu|fri|sat|sun)[a-z]*/i.exec(seg||'');
+  if(!m)return null;
+  const a=WKD[m[1].toLowerCase()],b=WKD[m[2].toLowerCase()];
+  const inSpan=d=>a<=b?(d>=a&&d<=b):(d>=a||d<=b);
+  const dr=/(\d{1,2})(?:st|nd|rd|th)?\s*([A-Za-z]{3})[a-z]*\.?\s*'?(\d{2,4})?\s*(?:to|-|\u2013|till|through)\s*(\d{1,2})(?:st|nd|rd|th)?\s*([A-Za-z]{3})[a-z]*\.?\s*'?(\d{2,4})?/i.exec(seg);
+  if(dr&&MONS[dr[2].toLowerCase()]!=null&&MONS[dr[5].toLowerCase()]!=null){
+    const yy=y=>y?(y.length===2?2000+Number(y):Number(y)):new Date().getFullYear();
+    const y1=yy(dr[3]),y2=yy(dr[6]||dr[3]);
+    const d1=new Date(Date.UTC(y1,MONS[dr[2].toLowerCase()],+dr[1])),d2=new Date(Date.UTC(y2,MONS[dr[5].toLowerCase()],+dr[4]));
+    if(isFinite(d1)&&isFinite(d2)&&d2>=d1&&(d2-d1)/864e5<=62){let n=0;for(let d=d1.getTime();d<=d2.getTime();d+=864e5)if(inSpan(new Date(d).getUTCDay()))n++;return n}
+  }
+  let n=0;for(let d=0;d<7;d++)if(inSpan(d))n++;return n;
+}
 function auditAmounts(t){
   const res={issues:[],fixes:[],sum:null,totals:[],items:[],line:''};
   t=t||'';
@@ -570,11 +586,13 @@ function auditAmounts(t){
   const lastQty=seg=>{let q=null,mm;QTY.lastIndex=0;while((mm=QTY.exec(seg)))q=parseFloat(mm[1]);return q};
   toks.forEach((k,i)=>{
     if(k.rate||k.total)return;
-    let rate=null,qty=null;
+    let rate=null,qty=null,seg='';
     const nx=toks[i+1],pv=toks[i-1];
-    if(nx&&nx.rate&&paren.some(q=>nx.idx>=q[0]&&nx.idx<q[1])){rate=nx.v;qty=lastQty(t.slice(pv?pv.end:0,k.idx))}
-    else if(pv&&pv.rate){rate=pv.v;const pp=toks[i-2];qty=lastQty(t.slice(pp?pp.end:0,pv.idx))}
-    k.qty=qty;k.r=rate;
+    /* "after deducting loan repayment of Rs. 1,000/-": a deduction is subtracted, not added */
+    k.neg=/\b(deduct(?:ing|ed|ion|ions)?|less|minus|recover(?:ing|ed|y)|adjust(?:ing|ed|ment)|net of|excluding|withheld|withholding)\b[^.;]{0,45}$/i.test(t.slice(Math.max(0,k.idx-70),k.idx));
+    if(nx&&nx.rate&&paren.some(q=>nx.idx>=q[0]&&nx.idx<q[1])){rate=nx.v;seg=t.slice(pv?pv.end:0,k.idx);qty=lastQty(seg)}
+    else if(pv&&pv.rate){rate=pv.v;const pp=toks[i-2];seg=t.slice(pp?pp.end:0,pv.idx);qty=lastQty(seg)}
+    k.qty=qty;k.r=rate;k.wd=rate!=null?workDays(seg):null;
     res.items.push(k);
   });
   res.totals=toks.filter(k=>k.total);
@@ -584,11 +602,13 @@ function auditAmounts(t){
   res.items.forEach(k=>{
     if(k.qty!=null&&k.r!=null){
       const calc=f2(k.qty*k.r),tol=Math.max(1,k.qty*0.5);
-      parts.push(k.qty+' × '+inr(k.r)+' = '+inr(k.v));
-      if(Math.abs(calc-k.v)>tol){res.issues.push({sev:'bad',msg:'Rate check: '+k.qty+' × Rs. '+inr(k.r)+' = Rs. '+inr(calc)+', but the narration says Rs. '+inr(k.v)});res.fixes.push({label:'Change Rs. '+inr(k.v)+' to Rs. '+inr(calc),apply:repl([k],calc)})}
-    }else parts.push(inr(k.v));
+      const calcWd=k.wd!=null?f2(k.wd*k.r):null;
+      parts.push(((calcWd!=null&&Math.abs(calcWd-k.v)<=1)?k.wd:k.qty)+' × '+inr(k.r)+' = '+inr(k.v));
+      if(k.wd!=null&&k.wd!==k.qty&&calcWd!=null&&Math.abs(calcWd-k.v)<=1)res.issues.push({sev:'warn',msg:'"'+k.qty+' days" is the calendar span. Monday to Saturday is '+k.wd+' working days: '+k.wd+' × Rs. '+inr(k.r)+' = Rs. '+inr(calcWd)+' (this ties)'});
+      else if(Math.abs(calc-k.v)>tol){res.issues.push({sev:'bad',msg:'Rate check: '+k.qty+' × Rs. '+inr(k.r)+' = Rs. '+inr(calc)+', but the narration says Rs. '+inr(k.v)});res.fixes.push({label:'Change Rs. '+inr(k.v)+' to Rs. '+inr(calc),apply:repl([k],calc)})}
+    }else parts.push((k.neg?'less ':'')+inr(k.v));
   });
-  const S=f2(res.items.reduce((a,k)=>a+k.v,0));res.sum=S;
+  const S=f2(res.items.reduce((a,k)=>a+(k.neg?-k.v:k.v),0));res.sum=S;
   if(res.items.length&&res.totals.length){
     const T=res.totals,last=T[T.length-1];
     if(!T.some(x=>Math.abs(x.v-S)<=0.5)||Math.abs(last.v-S)>0.5){
@@ -620,7 +640,7 @@ function lint(text,ctx){
   const va=num(ctx.amount);
   if(va){
     if(!amts.length)W('Amount Rs. '+inr(va)+'/- not written');
-    else if(!amts.some(a=>Math.abs(a.n-va)<0.5))B('Amount mismatch: narration Rs. '+amts.map(a=>inr(a.n)).join(' / ')+', voucher Rs. '+inr(va));
+    else if(!amts.some(a=>Math.abs(a.n-va)<0.5)&&!(ctx.alt||[]).some(x=>amts.some(a=>Math.abs(a.n-x)<0.5)))B('Amount mismatch: narration Rs. '+amts.map(a=>inr(a.n)).join(' / ')+', voucher Rs. '+inr(va));
   }
   // format
   if(/\bSirs\b/.test(t))B("Write Sir's, not Sirs");
@@ -1993,7 +2013,7 @@ function entCheck(){
       const other=ents.find(e=>e!==bankE);
       const x={co:c.company,ci,date,type:v[1]||'',no:v[2]||'',narr,dr,cr,amount,bank:bankE?bankE[0]:'',ledger:other?other[0]:'',issues:[],ai:''};
       if(!narr)x.issues.push({sev:'bad',msg:'No narration'});
-      else lint(narr,{bank:x.bank,amount,ledger:x.ledger,type:x.type}).forEach(i=>x.issues.push(i));
+      else lint(narr,{bank:x.bank,amount,ledger:x.ledger,type:x.type,alt:[...dr,...cr].map(e=>e.a).concat([sd,sc])}).forEach(i=>x.issues.push(i));
       if(ents.length&&Math.abs(sd-sc)>0.5)x.issues.push({sev:'bad',msg:'Debit Rs. '+inr(sd)+' and credit Rs. '+inr(sc)+' do not match'});
       ents.forEach(e=>{if(led.size&&!led.has(e[0]))x.issues.push({sev:'warn',msg:'Ledger not in the ledger list: '+e[0]})});
       const dk=[ci,date,amount.toFixed(2),x.ledger,x.bank].join('|');const prev=seen.get(dk);
