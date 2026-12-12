@@ -163,7 +163,16 @@ header.side .sub{display:none}
 .scrim{display:none}
 #brain.slim{padding:10px 14px;gap:8px;margin-bottom:0!important}
 #brain.slim .hint#binfo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-#brain.slim:not(.open) .brctl{display:none}
+#brain.slim:not(.open){display:none}
+#brain.slim .brctl{display:none}
+#bdot+div{min-width:0;flex:1 1 auto;max-width:100%}
+.main{overflow-x:clip}
+.crumb{font-size:13px;color:var(--muted);letter-spacing:.02em}
+.crumb b{color:var(--brand);font-weight:600}
+.side{scrollbar-width:thin;scrollbar-color:#ffffff33 transparent}
+@media(max-height:820px){header.side{gap:14px;padding-top:16px}header.side .logo{width:48px}.side .tabs button{padding:8px 12px}.side .tabs{gap:1px}}
+.wrap.app.going .main>.grid:not([hidden]),.wrap.app.going .main>.panel:not([hidden]){animation:slidein .28s cubic-bezier(.2,.8,.2,1) both}
+@keyframes slidein{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
 #brain.slim.open #binfo{white-space:normal}
 #brain.slim.open .brctl:not([hidden]){display:block}
 @media(max-width:900px){
@@ -198,7 +207,7 @@ header.side .sub{display:none}
 <div class="scrim" id="scrim"></div>
 <div class="main" id="main">
 <div class="mbar"><button type="button" id="menuBtn" aria-label="Menu">&#9776;</button><span id="mbTitle">Narration</span></div>
-<div class="pagehead" id="pagehead"><h2 id="pgTitle">Narration</h2><p id="pgSub"></p></div>
+<div class="pagehead" id="pagehead"><div class="crumb" id="crumb"></div><h2 id="pgTitle">Narration</h2><p id="pgSub"></p></div>
 
 <section class="panel slim" id="brain" aria-label="Tally data">
   <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between">
@@ -393,7 +402,7 @@ header.side .sub{display:none}
 <section class="panel" id="entPanel" hidden aria-label="Check entries posted in Tally">
   <div>
     <strong>Entry check</strong>
-    <p class="hint" style="margin-top:2px">Checks the entries already posted in Tally (from the TallyDesk snapshot loaded at the top): narration format, amount in narration vs voucher, bank name, spelling, debit = credit, duplicates. Nothing in Tally is changed.</p>
+    <p class="hint" style="margin-top:2px">Checks the entries already posted in Tally (from the TallyDesk snapshot you loaded): narration format, amount in narration vs voucher, bank name, spelling, debit = credit, duplicates. Nothing in Tally is changed.</p>
   </div>
   <div class="row">
     <div><label for="entCo">Company</label><select id="entCo"><option value="">All companies</option></select></div>
@@ -579,6 +588,7 @@ function lint(text,ctx){
   if(!/^(Being\b|Ch\. No : \d)/.test(t))W(/^ch/i.test(t)?'Cheque format: "Ch. No : 123456 Being ..."':'Start with "Being ..."');
   if(/ {2,}/.test(t))W('Double spaces');
   if(!/\.\)?$/.test(t))W('Full stop missing at end');
+  if(/\bA\s*\/\s*[Cc]\b|\ba\s*\/\s+c\b|\ba\s+\/\s*c\b/.test(t))W('Write a/c in small letters, joined: a/c');
   SPELL.forEach(([rx,ok])=>{const mm=t.match(rx);if(mm)B('Spelling: '+mm[0]+' → '+ok)});
   auditAmounts(t).issues.forEach(i=>B(i.msg));
   if(/\[[^\]]+\]/.test(t))B('Fill in the [bracket] part before posting');
@@ -733,7 +743,7 @@ $('sq').oninput=drawSaved;
 $('examples').innerHTML=EXAMPLES.map((e,i)=>`<button class="chip" data-i="${i}">${e[0]}</button>`).join('');
 $('examples').addEventListener('click',e=>{const b=e.target.closest('button');if(b){$('kw').value=EXAMPLES[b.dataset.i][1]}});
 
-const fixTypos=s=>String(s==null?'':s).replace(/\bS[Il1]r(?=['\u2019]s\b|\b)/g,'Sir').replace(/\b(a)ccoo(unt)/gi,'$1cco$2').replace(/\b(the|a|an|to|of|and|at|in|on|for)\s+\1\b/gi,'$1').replace(/(Rs\.\s?[\d,]*\d\.\d\d)0+(?!\d)/g,'$1');
+const fixTypos=s=>String(s==null?'':s).replace(/\bS[Il1]r(?=['\u2019]s\b|\b)/g,'Sir').replace(/\bA\s*\/\s*[Cc]\b/g,'a/c').replace(/\ba\s*\/\s*c\b/g,'a/c').replace(/\b(a)ccoo(unt)/gi,'$1cco$2').replace(/\b(the|a|an|to|of|and|at|in|on|for)\s+\1\b/gi,'$1').replace(/(Rs\.\s?[\d,]*\d\.\d\d)0+(?!\d)/g,'$1');
 const noDashDec=s=>fixTypos(s).replace(/(Rs\.\s?[\d,]*\d)\.0{1,2}(?!\d)(\s*\/-)?/g,'$1/-').replace(/(Rs\.\s?[\d,]*\d\.\d{1,2})\s*\/-/g,'$1');
 function render(r,tag){
   if(r&&r.narration)r.narration=noDashDec(r.narration);
@@ -818,7 +828,7 @@ function buildPrompt(extra){
     src=$('kw').value;led=uv('ledger');
     const asNarr=looksNarr(src);
     task=`MODE: ${asNarr?'REWRITE (the keywords are already a narration)':'WRITE'}.\nKeywords: ${src}\nLedger: ${led||'not given'}\nVoucher type: ${uv('vt')||'not given'}\nBank ledger: ${uv('wbank')||'not given'}\nAmount: ${uv('amt')||'not given'}\nTally company chosen by the user: ${uv('wco')||'not given (decide it)'}`;
-    if(asNarr)task+='\nREWRITE RULES: keep EVERY fact and the ORDER of the facts exactly as in the text; do not move words or sentences around and do not drop anything. A bracketed note, a correction or an instruction to the accounts team inside the text (for example "wrongly transferred ... need to be transferred ...") is a FACT: keep it, cleaned, as the last sentence (in brackets if the user wrote it in brackets). Only (1) fix spelling, names and grammar, (2) remove repeated words, (3) put it in the office format (Being ..., full stop at the end, Sir\'s, Rs. x/- only for whole rupees). A rate or amount with paise keeps at most 2 decimals (Rs. 91.02, never 91.020). A foreign-currency amount is written like "USD 488.47 at Rs. 91.02 per USD".';
+    if(asNarr)task+='\nREWRITE RULES: keep EVERY fact and the ORDER of the facts exactly as in the text; do not move words or sentences around and do not drop anything. A bracketed note, a correction or an instruction to the accounts team inside the text (for example "wrongly transferred ... need to be transferred ...") is a FACT: keep it, cleaned, as the last sentence (in brackets if the user wrote it in brackets). Only (1) fix spelling, names and grammar, (2) remove repeated words, (3) put it in the office format (Being ..., full stop at the end, Sir\'s, always a/c in small letters, Rs. x/- only for whole rupees). A rate or amount with paise keeps at most 2 decimals (Rs. 91.02, never 91.020). A foreign-currency amount is written like "USD 488.47 at Rs. 91.02 per USD".';
     if(asNarr)task+=`\nALSO RETURN "facts" in the JSON, copied only from the text: {"kind":"purchase"|"transfer"|"other","vendor":string,"place":string,"items":[{"name":string,"qty":number|null,"unit":string,"rate":number|null,"amount":number|null}],"total":number|null,"purpose":string,"person":string (who bought or carried it, e.g. Raja),"for_whom":string,"date":string,"how":string (how it was paid, e.g. through Sir's Axis a/c),"payer":string (paying a/c e.g. Nandatha A/c),"payee":string (receiving a/c)}. kind purchase = goods bought and paid; transfer = money sent from one a/c to another.\nREWRITE RULES: The keywords above are a narration typed by the junior. Read it fully, keep EVERY fact and figure exactly (names, items, quantities, rates, amounts, dates, banks, modes), and rewrite it in the office format and the correct order: (1) Being + amount + paying a/c from the correct company and bank to the payee a/c, (2) towards the purpose / for whom / where, (3) every item in order with qty, unit, amount and "(each at Rs. x/-)", (4) date or period, (5) how it was paid, (6) "Totally at Rs. x/-" last for 2 or more items. Remove repeated words, fix grammar, spelling, spacing, "Sir's" and Rs. x/- format, keep one paragraph. Never add a fact that is not in the text; put anything missing in "ask". In "fixes" list in short what you changed (order, wording, spelling). Do not change any figure; if the figures do not tie, keep them and say so in "ask".`;
   }else{
     src=$('old').value;led=$('ledger2').value;
@@ -1918,7 +1928,7 @@ const entIso=d=>{const s=String(d==null?'':d);if(/^\d{8}$/.test(s))return s.slic
 function entErr(t){$('entErr').textContent=t||'';$('entErr').hidden=!t}
 function entSetup(){
   const j=window.BRAIN&&BRAIN.j;
-  if(!j){$('entStat').textContent='Load the TallyDesk snapshot (.tdsnap) at the top of the page first. The entries are read from it.';return false}
+  if(!j){$('entStat').textContent='Load the TallyDesk snapshot first (click Tally data at the bottom of the menu). The entries are read from it.';return false}
   if($('entCo').options.length<2){(j.companies||[]).forEach((c,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=c.company;$('entCo').appendChild(o)})}
   if($('entTy').options.length<2){const ts=new Set();(j.companies||[]).forEach(c=>(c.vch||[]).forEach(v=>ts.add(v[1])));[...ts].filter(Boolean).sort().forEach(t=>{const o=document.createElement('option');o.value=t;o.textContent=t;$('entTy').appendChild(o)})}
   if(!$('entTo').value){let mx='';(j.companies||[]).forEach(c=>(c.vch||[]).forEach(v=>{const d=entIso(v[0]);if(d>mx)mx=d}));if(mx){$('entTo').value=mx;const f=new Date(Date.parse(mx)-6*864e5);$('entFrom').value=f.toISOString().slice(0,10)}}
@@ -2797,21 +2807,30 @@ rDraw();
     saved:['Saved','Narrations you approved. Open one to reuse it.']
   };
   Object.keys(I).forEach(k=>{const b=$('tab-'+k);if(b&&!b.querySelector('.ic'))b.insertAdjacentHTML('afterbegin','<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">'+I[k]+'</svg>')});
+  const SLUG={write:'narration',stmt:'bank-statement',exp:'expenses',req:'requests',lib:'best-narrations',check:'check',ent:'entry-check',email:'email',xml:'tally-xml',saved:'saved'};
+  const BYSLUG={};Object.keys(SLUG).forEach(k=>BYSLUG[SLUG[k]]=k);
   function page(m){
     const p=P[m]||['',''];$('pgTitle').textContent=p[0];$('pgSub').textContent=p[1];$('mbTitle').textContent=p[0];
+    $('crumb').innerHTML='Narration Agent &nbsp;&rsaquo;&nbsp; <b></b>';$('crumb').querySelector('b').textContent=p[0];
+    const wrapEl=document.querySelector('.wrap.app');wrapEl.classList.remove('going');void wrapEl.offsetWidth;wrapEl.classList.add('going');
     const h=$('pagehead');h.style.animation='none';void h.offsetWidth;h.style.animation='';
     document.body.classList.remove('menu-open');
     try{window.scrollTo({top:0})}catch(e){}
   }
   const base=window.setMode;
-  window.setMode=setMode=function(m){base(m);page(m)};
+  let fromHash=false;
+  window.setMode=setMode=function(m){base(m);page(m);
+    if(!fromHash){try{const h='#/'+SLUG[m];if(location.hash!==h)history.pushState({m:m},'',h)}catch(e){}}};
+  function goHash(){const k=BYSLUG[(location.hash||'').replace(/^#\/?/,'')];if(k&&k!==mode){fromHash=true;try{setMode(k)}finally{fromHash=false}}}
+  window.addEventListener('popstate',goHash);window.addEventListener('hashchange',goHash);
   page(typeof mode==='string'?mode:'write');
+  goHash();
   $('menuBtn').onclick=()=>document.body.classList.toggle('menu-open');
   $('scrim').onclick=()=>document.body.classList.remove('menu-open');
   const br=$('brain');
   function brOpen(on){br.classList.toggle('open',on);$('brToggle').setAttribute('aria-expanded',on?'true':'false');$('brToggle').textContent=on?'Hide':'Update data'}
   $('brToggle').onclick=()=>brOpen(!br.classList.contains('open'));
-  $('tallyChip').onclick=()=>{brOpen(true);document.body.classList.remove('menu-open');br.scrollIntoView({behavior:'smooth',block:'start'})};
+  $('tallyChip').onclick=()=>{brOpen(!br.classList.contains('open'));document.body.classList.remove('menu-open');if(br.classList.contains('open'))br.scrollIntoView({behavior:'smooth',block:'start'})};
   const bi=$('binfo');
   function chip(){
     const on=$('bdot').classList.contains('on'),t=bi.textContent||'';
